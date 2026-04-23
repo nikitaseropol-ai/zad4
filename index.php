@@ -1,9 +1,9 @@
 <?php
-// Конфигурация базы данных
+// Конфигурация базы данных — замените на реальные данные хостинга!
 $host = 'localhost';
-$user = 'root';
-$password = '';
-$dbname = 'form_db';
+$user = 'u82271';    // ваше полное имя пользователя БД
+$password = '5648537';       // пароль пользователя БД
+$dbname = 'u82271';     // полное имя базы данных
 
 // Подключение к MySQL
 $mysqli = new mysqli($host, $user, $password);
@@ -11,7 +11,7 @@ if ($mysqli->connect_error) {
     die("Ошибка подключения: " . $mysqli->connect_error);
 }
 
-// Создание базы данных, если не существует
+// Создание базы данных, если не существует (если у пользователя есть права)
 $mysqli->query("CREATE DATABASE IF NOT EXISTS $dbname");
 $mysqli->select_db($dbname);
 
@@ -62,53 +62,59 @@ if ($row['cnt'] == 0) {
     $stmt->close();
 }
 
-// Получаем массив [id => name] для всех языков
-$langMap = []; // id => name
-$langNameToId = []; // name => id
+// Получаем массив [id => name] и [name => id] для языков
+$langNameToId = [];
 $res = $mysqli->query("SELECT id, name FROM languages");
 while ($row = $res->fetch_assoc()) {
-    $langMap[$row['id']] = $row['name'];
     $langNameToId[$row['name']] = $row['id'];
 }
 
-// Обработка POST запроса
-$errors = [];
-$formData = [];
-$successMessage = '';
+// --- Функция для редиректа с сохранением ошибок и данных в куки ---
+function redirectWithCookies($errors, $formData) {
+    if (!empty($errors)) {
+        setcookie('form_errors', json_encode($errors), 0, '/');
+        setcookie('form_data', json_encode($formData), 0, '/');
+    }
+    header("Location: index.php");
+    exit;
+}
 
+// --- Обработка POST запроса ---
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    // Сбор данных
-    $formData['fio'] = trim($_POST['fio'] ?? '');
-    $formData['phone'] = trim($_POST['phone'] ?? '');
-    $formData['email'] = trim($_POST['email'] ?? '');
-    $formData['birth_date'] = $_POST['birth_date'] ?? '';
-    $formData['gender'] = $_POST['gender'] ?? '';
-    $formData['languages'] = $_POST['languages'] ?? [];
-    $formData['biography'] = trim($_POST['biography'] ?? '');
-    $formData['contract'] = isset($_POST['contract']);
+    $formData = [
+        'fio' => trim($_POST['fio'] ?? ''),
+        'phone' => trim($_POST['phone'] ?? ''),
+        'email' => trim($_POST['email'] ?? ''),
+        'birth_date' => $_POST['birth_date'] ?? '',
+        'gender' => $_POST['gender'] ?? '',
+        'languages' => $_POST['languages'] ?? [],
+        'biography' => trim($_POST['biography'] ?? ''),
+        'contract' => isset($_POST['contract'])
+    ];
 
-    // --- Валидация ---
+    $errors = [];
+
     // 1. ФИО
     if (empty($formData['fio'])) {
         $errors['fio'] = 'ФИО обязательно для заполнения.';
-    } elseif (mb_strlen($formData['fio']) > 150) {
+    } elseif (strlen($formData['fio']) > 150) {
         $errors['fio'] = 'ФИО не должно превышать 150 символов.';
     } elseif (!preg_match('/^[a-zA-Zа-яА-ЯёЁ\s\-]+$/u', $formData['fio'])) {
-        $errors['fio'] = 'ФИО может содержать только буквы, пробелы и дефисы.';
+        $errors['fio'] = 'ФИО может содержать только буквы (русские или английские), пробелы и дефисы.';
     }
 
     // 2. Телефон
     if (empty($formData['phone'])) {
         $errors['phone'] = 'Телефон обязателен для заполнения.';
     } elseif (!preg_match('/^[\+\-\d\s\(\)]{5,20}$/', $formData['phone'])) {
-        $errors['phone'] = 'Введите корректный номер телефона (цифры, +, -, пробелы, скобки).';
+        $errors['phone'] = 'Допустимые символы: цифры, +, -, пробелы, круглые скобки. Длина от 5 до 20.';
     }
 
     // 3. Email
     if (empty($formData['email'])) {
         $errors['email'] = 'E-mail обязателен для заполнения.';
-    } elseif (!filter_var($formData['email'], FILTER_VALIDATE_EMAIL)) {
-        $errors['email'] = 'Введите корректный e-mail адрес.';
+    } elseif (!preg_match('/^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/', $formData['email'])) {
+        $errors['email'] = 'Введите корректный e-mail (например, name@domain.com).';
     }
 
     // 4. Дата рождения
@@ -118,335 +124,268 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $date = DateTime::createFromFormat('Y-m-d', $formData['birth_date']);
         $today = new DateTime();
         if (!$date || $date > $today) {
-            $errors['birth_date'] = 'Дата не может быть в будущем.';
+            $errors['birth_date'] = 'Дата не может быть в будущем. Формат ГГГГ-ММ-ДД.';
         } elseif ($date < new DateTime('1900-01-01')) {
             $errors['birth_date'] = 'Дата слишком старая (после 1900 года).';
         }
     }
 
     // 5. Пол
-    $allowedGenders = ['male', 'female', 'other'];
     if (empty($formData['gender'])) {
         $errors['gender'] = 'Выберите пол.';
-    } elseif (!in_array($formData['gender'], $allowedGenders)) {
+    } elseif (!in_array($formData['gender'], ['male', 'female', 'other'])) {
         $errors['gender'] = 'Некорректное значение пола.';
     }
 
-    // 6. Языки программирования
+    // 6. Языки
     if (empty($formData['languages'])) {
         $errors['languages'] = 'Выберите хотя бы один язык программирования.';
     } else {
         foreach ($formData['languages'] as $langName) {
             if (!isset($langNameToId[$langName])) {
-                $errors['languages'] = 'Выбран недопустимый язык программирования.';
+                $errors['languages'] = 'Выбран недопустимый язык.';
                 break;
             }
         }
     }
 
-    // 7. Биография (необязательно, но проверим длину)
-    if (mb_strlen($formData['biography']) > 2000) {
+    // 7. Биография
+    if (strlen($formData['biography']) > 2000) {
         $errors['biography'] = 'Биография не должна превышать 2000 символов.';
+    } elseif (!empty($formData['biography']) && !preg_match('/^[a-zA-Zа-яА-ЯёЁ0-9\s\.,!?\-:;()"\']+$/u', $formData['biography'])) {
+        $errors['biography'] = 'Биография может содержать буквы, цифры, пробелы и знаки пунктуации (. , ! ? - : ; ( ) " \')';
     }
 
-    // 8. Чекбокс контракта
+    // 8. Контракт
     if (!$formData['contract']) {
         $errors['contract'] = 'Вы должны подтвердить ознакомление с контрактом.';
     }
 
-    // Если ошибок нет — сохраняем в БД
-    if (empty($errors)) {
-        $mysqli->begin_transaction();
-        try {
-            // Подготовленный запрос для users
-            $stmt = $mysqli->prepare("INSERT INTO users (fio, phone, email, birth_date, gender, biography, contract_accepted) VALUES (?, ?, ?, ?, ?, ?, ?)");
-            $contractBool = $formData['contract'] ? 1 : 0;
-            $stmt->bind_param("ssssssi", $formData['fio'], $formData['phone'], $formData['email'], $formData['birth_date'], $formData['gender'], $formData['biography'], $contractBool);
-            $stmt->execute();
-            $userId = $mysqli->insert_id;
-            $stmt->close();
+    // Если есть ошибки – редирект с куками
+    if (!empty($errors)) {
+        redirectWithCookies($errors, $formData);
+    }
 
-            // Вставка языков в user_languages
-            $stmtLang = $mysqli->prepare("INSERT INTO user_languages (user_id, language_id) VALUES (?, ?)");
-            foreach ($formData['languages'] as $langName) {
-                $langId = $langNameToId[$langName];
-                $stmtLang->bind_param("ii", $userId, $langId);
-                $stmtLang->execute();
-            }
-            $stmtLang->close();
+    // --- Сохранение в БД ---
+    $mysqli->begin_transaction();
+    try {
+        $stmt = $mysqli->prepare("INSERT INTO users (fio, phone, email, birth_date, gender, biography, contract_accepted) VALUES (?, ?, ?, ?, ?, ?, ?)");
+        $contractBool = $formData['contract'] ? 1 : 0;
+        $stmt->bind_param("ssssssi", $formData['fio'], $formData['phone'], $formData['email'], $formData['birth_date'], $formData['gender'], $formData['biography'], $contractBool);
+        $stmt->execute();
+        $userId = $mysqli->insert_id;
+        $stmt->close();
 
-            $mysqli->commit();
-            // Редирект для предотвращения повторной отправки
-            header("Location: index.php?success=1");
-            exit;
-        } catch (Exception $e) {
-            $mysqli->rollback();
-            $errors['db'] = 'Ошибка при сохранении данных: ' . $e->getMessage();
+        $stmtLang = $mysqli->prepare("INSERT INTO user_languages (user_id, language_id) VALUES (?, ?)");
+        foreach ($formData['languages'] as $langName) {
+            $langId = $langNameToId[$langName];
+            $stmtLang->bind_param("ii", $userId, $langId);
+            $stmtLang->execute();
         }
+        $stmtLang->close();
+
+        $mysqli->commit();
+
+        // --- УСПЕХ: сохраняем данные в куки на 1 год ---
+        $saveData = [
+            'fio' => $formData['fio'],
+            'phone' => $formData['phone'],
+            'email' => $formData['email'],
+            'birth_date' => $formData['birth_date'],
+            'gender' => $formData['gender'],
+            'languages' => $formData['languages'],
+            'biography' => $formData['biography'],
+            'contract' => $formData['contract']
+        ];
+        setcookie('saved_form_data', json_encode($saveData), time() + 365 * 86400, '/');
+
+        // Редирект без параметра, но с сообщением в куке (опционально)
+        setcookie('success_message', 'Данные успешно сохранены!', 0, '/');
+        header("Location: index.php");
+        exit;
+    } catch (Exception $e) {
+        $mysqli->rollback();
+        $errors['db'] = 'Ошибка при сохранении: ' . $e->getMessage();
+        redirectWithCookies($errors, $formData);
     }
 }
 
-// Проверка успешного сохранения через GET-параметр
-if (isset($_GET['success']) && $_GET['success'] == 1) {
-    $successMessage = '✅ Данные успешно сохранены!';
-    $formData = []; // очищаем форму
+// --- GET-запрос: извлекаем данные из кук ---
+
+$errors = [];
+$formData = [];
+
+// Временные куки (после ошибок)
+if (isset($_COOKIE['form_errors'])) {
+    $errors = json_decode($_COOKIE['form_errors'], true);
+    if (!is_array($errors)) $errors = [];
+    setcookie('form_errors', '', 1, '/'); // удаляем
 }
+if (isset($_COOKIE['form_data'])) {
+    $formData = json_decode($_COOKIE['form_data'], true);
+    if (!is_array($formData)) $formData = [];
+    setcookie('form_data', '', 1, '/');
+}
+
+// Если временных данных нет, но есть долгосрочная кука (успешное сохранение ранее)
+if (empty($formData) && isset($_COOKIE['saved_form_data'])) {
+    $savedData = json_decode($_COOKIE['saved_form_data'], true);
+    if (is_array($savedData)) {
+        $formData = $savedData;
+    }
+}
+
+// Сообщение об успехе (если есть)
+$successMessage = '';
+if (isset($_COOKIE['success_message'])) {
+    $successMessage = htmlspecialchars($_COOKIE['success_message']);
+    setcookie('success_message', '', 1, '/');
+}
+
+// Подготовка данных для чекбоксов
+if (!isset($formData['languages'])) $formData['languages'] = [];
+if (!isset($formData['contract'])) $formData['contract'] = false;
 ?>
 <!DOCTYPE html>
 <html lang="ru">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Анкета разработчика</title>
     <style>
-        * {
-            margin: 0;
-            padding: 0;
-            box-sizing: border-box;
-        }
-
+        * { margin: 0; padding: 0; box-sizing: border-box; }
         body {
-            font-family: 'Segoe UI', Roboto, 'Helvetica Neue', sans-serif;
-            background: linear-gradient(145deg, #d9f0da 0%, #b8dfb0 100%);
-            min-height: 100vh;
+            font-family: 'Segoe UI', Roboto, sans-serif;
+            background: #eef2f7;
             padding: 40px 20px;
         }
-
-        /* Контейнер */
         .form-container {
             max-width: 950px;
             margin: 0 auto;
-            background: #ffffff;
-            border-radius: 32px;
-            box-shadow: 0 25px 45px -12px rgba(0, 0, 0, 0.25), 0 4px 12px rgba(0, 0, 0, 0.1);
-            overflow: hidden;
-            transition: transform 0.2s ease;
+            background: white;
+            border-radius: 12px;
+            box-shadow: 0 8px 20px rgba(0,0,0,0.08);
         }
-
-        /* Заголовок */
         .form-header {
-            background: #1b5e20;
-            padding: 28px 32px;
+            background: #2c3e50;
+            padding: 24px 32px;
             text-align: center;
+            border-bottom: 1px solid #e0e6ed;
         }
-
-        .form-header h1 {
-            color: white;
-            font-size: 1.9rem;
-            font-weight: 600;
-            letter-spacing: -0.3px;
-            text-shadow: 0 2px 3px rgba(0,0,0,0.1);
-        }
-
-        .form-header p {
-            color: #c8e6c9;
-            margin-top: 8px;
-            font-weight: 400;
-        }
-
-        /* Тело формы */
-        .form-body {
-            padding: 32px 40px;
-        }
-
-        /* Группы полей */
+        .form-header h1 { color: white; font-size: 1.8rem; font-weight: 500; }
+        .form-header p { color: #bdc3c7; margin-top: 6px; }
+        .form-body { padding: 32px 40px; }
         .form-group {
-            margin-bottom: 24px;
+            margin-bottom: 20px;
             display: flex;
             flex-wrap: wrap;
-            align-items: flex-start;
             gap: 12px;
         }
-
         .form-group label {
             width: 180px;
             font-weight: 600;
-            color: #1e3a1e;
-            padding-top: 12px;
-            font-size: 0.95rem;
+            color: #2c3e50;
+            padding-top: 10px;
         }
-
-        .required-star {
-            color: #c62828;
-            font-size: 1.2rem;
-            vertical-align: middle;
-        }
-
-        .field-wrapper {
-            flex: 1;
-            min-width: 200px;
-        }
-
+        .required-star { color: #c0392b; margin-left: 2px; }
+        .field-wrapper { flex: 1; min-width: 200px; }
         input, select, textarea {
             width: 100%;
-            padding: 12px 16px;
-            border: 2px solid #d0e2cf;
-            border-radius: 20px;
-            font-size: 1rem;
-            transition: all 0.2s;
-            background-color: #fefef7;
-            font-family: inherit;
+            padding: 10px 14px;
+            border: 1px solid #ccd7e4;
+            border-radius: 8px;
+            font-size: 0.95rem;
+            background: white;
         }
-
         input:focus, select:focus, textarea:focus {
+            border-color: #3498db;
             outline: none;
-            border-color: #2e7d32;
-            box-shadow: 0 0 0 3px rgba(46,125,50,0.2);
+            box-shadow: 0 0 0 3px rgba(52,152,219,0.2);
         }
-
-        /* Радио группа */
+        .error-input { border: 2px solid #e74c3c !important; background-color: #fff9f9; }
         .radio-group {
             display: flex;
             gap: 28px;
-            padding: 8px 0;
+            padding: 6px 0;
             flex-wrap: wrap;
         }
-        .radio-group label {
-            width: auto;
-            font-weight: 500;
-            display: inline-flex;
-            align-items: center;
-            gap: 8px;
-            cursor: pointer;
-        }
-        input[type="radio"] {
-            width: 18px;
-            height: 18px;
-            accent-color: #2e7d32;
-        }
-
-        /* Чекбоксы языков (сетка) */
+        .radio-group label { width: auto; font-weight: 500; display: flex; align-items: center; gap: 8px; }
+        input[type="radio"] { width: 18px; height: 18px; accent-color: #2c3e50; }
         .languages-grid {
             display: grid;
-            grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
-            gap: 12px;
-            background: #f8fff4;
-            padding: 12px 16px;
-            border-radius: 24px;
-            border: 2px solid #d0e2cf;
-        }
-        .lang-check {
-            display: flex;
-            align-items: center;
+            grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
             gap: 10px;
-            cursor: pointer;
-            font-size: 0.95rem;
+            background: #f9fbfd;
+            padding: 12px 16px;
+            border-radius: 10px;
+            border: 1px solid #ccd7e4;
         }
-        .lang-check input {
-            width: 18px;
-            height: 18px;
-            accent-color: #2e7d32;
-            margin: 0;
-        }
-
-        /* Чекбокс контракта */
+        .lang-check { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+        .lang-check input { width: 18px; height: 18px; margin: 0; }
         .contract-check {
             display: flex;
             align-items: center;
             gap: 12px;
-            margin: 20px 0 12px 0;
-            background: #eef5ea;
+            margin: 20px 0 12px;
+            background: #f4f7fa;
             padding: 12px 18px;
-            border-radius: 48px;
+            border-radius: 40px;
         }
-        .contract-check input {
-            width: 22px;
-            height: 22px;
-            accent-color: #2e7d32;
-        }
-        .contract-check label {
-            font-weight: 500;
-            margin: 0;
-            width: auto;
-        }
-
-        /* Кнопка */
+        .contract-check input { width: 20px; height: 20px; accent-color: #2c3e50; }
+        .contract-check label { font-weight: 500; width: auto; }
         .btn-save {
-            background: #1b5e20;
+            background: #2c3e50;
             color: white;
             border: none;
-            padding: 14px 28px;
-            font-size: 1.2rem;
-            font-weight: bold;
+            padding: 12px 24px;
+            font-size: 1rem;
+            font-weight: 500;
             border-radius: 40px;
             cursor: pointer;
             width: 100%;
-            transition: 0.2s;
             margin-top: 20px;
-            letter-spacing: 1px;
-            box-shadow: 0 4px 8px rgba(0,0,0,0.1);
         }
-        .btn-save:hover {
-            background: #0e4a12;
-            transform: scale(1.01);
-            box-shadow: 0 8px 18px rgba(0,0,0,0.15);
-        }
-
-        /* Сообщения об ошибках */
-        .error-msg {
-            color: #c62828;
-            font-size: 0.8rem;
-            margin-top: 6px;
-            display: block;
-            font-weight: 500;
-        }
+        .btn-save:hover { background: #1e2b38; }
+        .error-msg { color: #e74c3c; font-size: 0.8rem; margin-top: 5px; display: block; }
         .error-list {
-            background: #ffebee;
-            border-left: 6px solid #c62828;
-            padding: 14px 22px;
-            border-radius: 28px;
+            background: #fef2f2;
+            border-left: 4px solid #e74c3c;
+            padding: 12px 20px;
+            border-radius: 8px;
             margin-bottom: 25px;
-        }
-        .error-list ul {
-            margin-left: 20px;
-            padding: 6px 0;
         }
         .success-msg {
-            background: #dff0dd;
-            border-left: 6px solid #2e7d32;
-            padding: 14px 22px;
-            border-radius: 28px;
-            color: #1b5e20;
-            font-weight: bold;
+            background: #e8f8f5;
+            border-left: 4px solid #27ae60;
+            padding: 12px 20px;
+            border-radius: 8px;
+            color: #1e8449;
             margin-bottom: 25px;
         }
-
-        /* адаптив */
         @media (max-width: 700px) {
-            .form-group {
-                flex-direction: column;
-                gap: 6px;
-            }
-            .form-group label {
-                width: 100%;
-                padding-top: 0;
-            }
-            .form-body {
-                padding: 24px 20px;
-            }
+            .form-group { flex-direction: column; }
+            .form-group label { width: 100%; padding-top: 0; }
+            .form-body { padding: 24px 20px; }
         }
         footer {
             text-align: center;
-            padding: 18px;
-            background: #edf7e6;
-            font-size: 0.8rem;
-            color: #2c5e2a;
-        }
-        textarea {
-            resize: vertical;
+            padding: 16px;
+            background: #f8fafc;
+            font-size: 0.75rem;
+            color: #7f8c8d;
+            border-top: 1px solid #e0e6ed;
         }
     </style>
 </head>
 <body>
 <div class="form-container">
     <div class="form-header">
-        <h1>🌿 Регистрация разработчика</h1>
-        <p>Заполните анкету — станьте частью IT-сообщества</p>
+        <h1>Регистрационная анкета разработчика</h1>
+        <p>Заполните все обязательные поля</p>
     </div>
     <div class="form-body">
         <?php if (!empty($errors)): ?>
             <div class="error-list">
-                <strong>⚠️ Пожалуйста, исправьте следующие ошибки:</strong>
+                <strong>Исправьте следующие ошибки:</strong>
                 <ul>
                     <?php foreach ($errors as $err): ?>
                         <li><?= htmlspecialchars($err) ?></li>
@@ -456,9 +395,7 @@ if (isset($_GET['success']) && $_GET['success'] == 1) {
         <?php endif; ?>
 
         <?php if ($successMessage): ?>
-            <div class="success-msg">
-                <?= htmlspecialchars($successMessage) ?>
-            </div>
+            <div class="success-msg"><?= $successMessage ?></div>
         <?php endif; ?>
 
         <form method="POST" action="">
@@ -466,7 +403,7 @@ if (isset($_GET['success']) && $_GET['success'] == 1) {
             <div class="form-group">
                 <label>ФИО <span class="required-star">*</span></label>
                 <div class="field-wrapper">
-                    <input type="text" name="fio" value="<?= htmlspecialchars($formData['fio'] ?? '') ?>" placeholder="Иванов Иван Иванович">
+                    <input type="text" name="fio" value="<?= htmlspecialchars($formData['fio'] ?? '') ?>" class="<?= isset($errors['fio']) ? 'error-input' : '' ?>">
                     <?php if (isset($errors['fio'])): ?>
                         <div class="error-msg"><?= htmlspecialchars($errors['fio']) ?></div>
                     <?php endif; ?>
@@ -477,18 +414,18 @@ if (isset($_GET['success']) && $_GET['success'] == 1) {
             <div class="form-group">
                 <label>Телефон <span class="required-star">*</span></label>
                 <div class="field-wrapper">
-                    <input type="tel" name="phone" value="<?= htmlspecialchars($formData['phone'] ?? '') ?>" placeholder="+7 (999) 123-45-67">
+                    <input type="tel" name="phone" value="<?= htmlspecialchars($formData['phone'] ?? '') ?>" class="<?= isset($errors['phone']) ? 'error-input' : '' ?>">
                     <?php if (isset($errors['phone'])): ?>
                         <div class="error-msg"><?= htmlspecialchars($errors['phone']) ?></div>
                     <?php endif; ?>
                 </div>
             </div>
 
-            <!-- E-mail -->
+            <!-- Email -->
             <div class="form-group">
                 <label>E-mail <span class="required-star">*</span></label>
                 <div class="field-wrapper">
-                    <input type="email" name="email" value="<?= htmlspecialchars($formData['email'] ?? '') ?>" placeholder="ivan@example.com">
+                    <input type="email" name="email" value="<?= htmlspecialchars($formData['email'] ?? '') ?>" class="<?= isset($errors['email']) ? 'error-input' : '' ?>">
                     <?php if (isset($errors['email'])): ?>
                         <div class="error-msg"><?= htmlspecialchars($errors['email']) ?></div>
                     <?php endif; ?>
@@ -499,14 +436,14 @@ if (isset($_GET['success']) && $_GET['success'] == 1) {
             <div class="form-group">
                 <label>Дата рождения <span class="required-star">*</span></label>
                 <div class="field-wrapper">
-                    <input type="date" name="birth_date" value="<?= htmlspecialchars($formData['birth_date'] ?? '') ?>">
+                    <input type="date" name="birth_date" value="<?= htmlspecialchars($formData['birth_date'] ?? '') ?>" class="<?= isset($errors['birth_date']) ? 'error-input' : '' ?>">
                     <?php if (isset($errors['birth_date'])): ?>
                         <div class="error-msg"><?= htmlspecialchars($errors['birth_date']) ?></div>
                     <?php endif; ?>
                 </div>
             </div>
 
-            <!-- Пол (радио) -->
+            <!-- Пол -->
             <div class="form-group">
                 <label>Пол <span class="required-star">*</span></label>
                 <div class="field-wrapper">
@@ -521,9 +458,9 @@ if (isset($_GET['success']) && $_GET['success'] == 1) {
                 </div>
             </div>
 
-            <!-- Любимые языки (чекбоксы) -->
+            <!-- Языки -->
             <div class="form-group">
-                <label>Любимый ЯП <span class="required-star">*</span></label>
+                <label>Любимые языки <span class="required-star">*</span></label>
                 <div class="field-wrapper">
                     <div class="languages-grid">
                         <?php foreach ($languagesList as $lang): ?>
@@ -544,7 +481,7 @@ if (isset($_GET['success']) && $_GET['success'] == 1) {
             <div class="form-group">
                 <label>Биография</label>
                 <div class="field-wrapper">
-                    <textarea name="biography" rows="4" placeholder="Расскажите о себе, опыте и увлечениях..."><?= htmlspecialchars($formData['biography'] ?? '') ?></textarea>
+                    <textarea name="biography" rows="4" class="<?= isset($errors['biography']) ? 'error-input' : '' ?>"><?= htmlspecialchars($formData['biography'] ?? '') ?></textarea>
                     <?php if (isset($errors['biography'])): ?>
                         <div class="error-msg"><?= htmlspecialchars($errors['biography']) ?></div>
                     <?php endif; ?>
@@ -553,19 +490,17 @@ if (isset($_GET['success']) && $_GET['success'] == 1) {
 
             <!-- Контракт -->
             <div class="contract-check">
-                <input type="checkbox" name="contract" id="contract" <?= (isset($formData['contract']) && $formData['contract']) ? 'checked' : '' ?>>
-                <label for="contract">📄 Я ознакомлен(а) с условиями контракта <span class="required-star">*</span></label>
+                <input type="checkbox" name="contract" id="contract" <?= (!empty($formData['contract'])) ? 'checked' : '' ?>>
+                <label for="contract">Ознакомлен(а) с условиями контракта <span class="required-star">*</span></label>
             </div>
             <?php if (isset($errors['contract'])): ?>
                 <div class="error-msg" style="margin-top:-10px; margin-bottom:15px;"><?= htmlspecialchars($errors['contract']) ?></div>
             <?php endif; ?>
 
-            <button type="submit" class="btn-save">🌱 Сохранить анкету</button>
+            <button type="submit" class="btn-save">Сохранить анкету</button>
         </form>
     </div>
-    <footer>
-        © Зелёная форма — все поля защищены, данные сохраняются в MariaDB
-    </footer>
+    <footer>Все данные защищены. После успешного сохранения форма запомнит введённые значения на год.</footer>
 </div>
 </body>
 </html>
